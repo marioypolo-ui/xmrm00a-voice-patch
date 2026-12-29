@@ -1,0 +1,124 @@
+--- a/v1/crates/core/src/protocols.rs
++++ b/v1/crates/core/src/protocols.rs
+@@ -2808,15 +2808,55 @@
+ /// the first match wins; each check is structural only. The chosen session then validates the live
+ /// voice data (sync words, CRC, sequence) and reports what it cannot decode as dropped frames, so
+ /// a wrong guess degrades to "keys only" instead of producing noise.
++/// First-gen Xiaomi Bluetooth touch voice remote (2717:32B8 / XMRM-00A,
++/// firmware "0.0.1", 199-byte HID report map) declares the mSBC audio
++/// reports 6/7/8 as HID *input* reports (120 bytes each), so they never
++/// enter `notifying_non_input_reports`. Control report 5 is not declared in
++/// the report map and is observed on GATT notification. Match this exact
++/// structure only.
++fn is_gen1_xiaomi_hid_msbc(fp: &BleVoiceFingerprint) -> bool {
++    if fp.atv_voice_service || fp.firmware.trim() != "0.0.1" || fp.report_map.len() != 199 {
++        return false;
++    }
++    let Ok(hid) = HidReports::parse(&fp.report_map) else {
++        return false;
++    };
++    [6, 7, 8].iter().all(|&id| hid.input_report_bits(id) == Some(120 * 8))
++}
++
+ pub fn select_ble_voice_protocol(fp: &BleVoiceFingerprint) -> Option<VoiceProtocolId> {
+     if is_verified_fiber0d(&fp.firmware, &fp.report_map) {
+         Some(VoiceProtocolId::Fiber0d)
+     } else if fp.atv_voice_service {
+         Some(VoiceProtocolId::AtvVoice)
+-    } else if HidMsbcSession::matches(&fp.notifying_non_input_reports) {
++    } else if HidMsbcSession::matches(&fp.notifying_non_input_reports)
++        || is_gen1_xiaomi_hid_msbc(fp)
++    {
+         Some(VoiceProtocolId::HidMsbc)
+     } else {
+         None
++    }
++}
++
++#[cfg(test)]
++mod gen1_xiaomi_tests {
++    use super::*;
++    use std::collections::BTreeSet;
++
++    #[test]
++    fn xmrm00a_2717_32b8_input_reports_select_hid_msbc() {
++        let hex = "050c0901a1018502150025017501951809410942094309440945093009cf09e909ea0aa2010ab801096a096b096c0a8a010a92010a940109cf0a23020a24020a25020a26020a27020a2a0281020600ff0900a101850675089578150025ff190029ff8100850775089578150025ff190029ff8100850875089578150025ff190029ff8100c005010906a1018501050719e029e71500250175019508810295017508810195057501050819012905910295017503910195067508152825fe0507192829fe8100c0c0";
++        let map: Vec<u8> = (0..hex.len()).step_by(2)
++            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
++            .collect();
++        assert_eq!(map.len(), 199);
++        let fp = BleVoiceFingerprint {
++            firmware: "0.0.1".to_string(),
++            report_map: map,
++            atv_voice_service: false,
++            notifying_non_input_reports: BTreeSet::new(),
++        };
++        assert_eq!(select_ble_voice_protocol(&fp), Some(VoiceProtocolId::HidMsbc));
+     }
+ }
+ 
+--- a/v1/crates/ble-hci-direct/src/collector.rs
++++ b/v1/crates/ble-hci-direct/src/collector.rs
+@@ -2336,6 +2336,8 @@
+     /// session loop, so no key or voice notification is swallowed by a blocking exchange).
+     battery_reread_at: Option<Instant>,
+     battery_reads: u8,
++    /// Last time we re-asserted 7.5 ms after the remote pushed a longer HID mSBC interval.
++    msbc_interval_reassert_at: Option<Instant>,
+     /// Single-in-flight ATT Request queue (Battery Read + HID mSBC / FIBER0D Write Requests).
+     att_queue: AttRequestQueue,
+     trace: NotifyTrace,
+@@ -2991,7 +2993,9 @@
+     });
+     let mut hid_msbc_voice_ready = false;
+     if voice_protocol == Some(VoiceProtocolId::HidMsbc) || sniff_all {
+-        let mut msbc_subscribed: HashSet<u8> = HashSet::new();
++        // First-gen Xiaomi 2717:32B8 declares mSBC reports 5/6/7/8 as HID input,
++        // so they are already in subscribed_report_ids rather than notifying_non_input.
++        let mut msbc_subscribed: HashSet<u8> = subscribed_report_ids.clone();
+         for (val_h, rid, cccds) in &notifying_non_input {
+             for &dh in cccds {
+                 check_cancelled()?;
+@@ -3651,6 +3655,7 @@
+                         battery_handle: gatt.layout.battery_handle,
+                         battery_reread_at: battery_reread_at(gatt.battery, gatt.layout.battery_handle),
+                         battery_reads: 0,
++                        msbc_interval_reassert_at: None,
+                         att_queue: AttRequestQueue::default(),
+                         trace: NotifyTrace::new(l.diag.clone()),
+                     });
+@@ -4007,6 +4012,26 @@
+                                 evt[3],
+                                 f32::from(interval) * 1.25
+                             ));
++                            // First-gen remotes re-negotiate 20 ms / latency 99 a few seconds after
++                            // setup. HID mSBC needs one 7.5 ms connection event per 60-byte frame;
++                            // a longer interval drops 3x20-byte fragments in the decoder.
++                            if evt[3] == 0
++                                && matches!(conn.session, ActiveBleSession::HidMsbc(_))
++                                && (interval > HID_MSBC_CONN_INTERVAL || latency > 0)
++                            {
++                                let now = Instant::now();
++                                if conn.msbc_interval_reassert_at.is_none_or(|t| {
++                                    now.duration_since(t) >= Duration::from_secs(1)
++                                }) {
++                                    conn.msbc_interval_reassert_at = Some(now);
++                                    l.diag.line("hid-msbc re-assert 7.5ms conn interval");
++                                    let _ = l.send_cmd(&encode_conn_update(
++                                        conn.handle,
++                                        HID_MSBC_CONN_INTERVAL,
++                                        HID_MSBC_CONN_INTERVAL,
++                                    ));
++                                }
++                            }
+                         }
+                     }
+                     Err(mpsc::TryRecvError::Empty) => break,
+@@ -4634,6 +4659,7 @@
+                                         battery_handle: gatt.layout.battery_handle,
+                                         battery_reread_at: battery_reread_at(gatt.battery, gatt.layout.battery_handle),
+                                         battery_reads: 0,
++                                        msbc_interval_reassert_at: None,
+                                         att_queue: AttRequestQueue::default(),
+                                         trace: NotifyTrace::new(l.diag.clone()),
+                                     });
