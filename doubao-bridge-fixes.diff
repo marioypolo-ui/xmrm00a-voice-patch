@@ -1,0 +1,59 @@
+--- a/DoubaoVoiceIMEBridge.ahk
++++ b/DoubaoVoiceIMEBridge.ahk
+@@ -1,5 +1,6 @@
+ #Requires AutoHotkey v2.0
+ #SingleInstance Off
++A_MaxHotkeysPerInterval := 2000
+ Persistent
+ 
+ ;@Ahk2Exe-SetName Doubao Voice IME Bridge
+@@ -275,23 +276,21 @@
+ 
+     static StopVoice()
+     {
+-        found := false
+-        Loop 24
+-        {
+-            visibleNow := false
+-            for hwnd in WinGetList("ahk_class OimeVoiceWaveWindow")
+-            {
+-                if !DllCall("IsWindowVisible", "Ptr", hwnd, "Int")
+-                    continue
+-                visibleNow := true
+-                found := true
+-                DllCall("PostMessageW", "Ptr", hwnd, "UInt", 0x0010, "UPtr", 0, "Ptr", 0)
+-            }
+-
+-            if found && !visibleNow
++        ; Click the status-bar mic button again to commit the utterance.
++        ; Sending WM_CLOSE to OimeVoiceWaveWindow cancels dictation and clears text.
++        hwnd := this.FindStatusBar()
++        if !hwnd
++            return false
++        voiceButton := 55 | (19 << 16)
++        DllCall("PostMessageW", "Ptr", hwnd, "UInt", 0x0201, "UPtr", 1, "Ptr", voiceButton)
++        Sleep 30
++        DllCall("PostMessageW", "Ptr", hwnd, "UInt", 0x0202, "UPtr", 0, "Ptr", voiceButton)
++
++        deadline := A_TickCount + 1500
++        while A_TickCount < deadline
++        {
++            if !this.IsVoiceVisible()
+                 return true
+-            if !found && A_Index >= 12
+-                return false
+             Sleep 50
+         }
+         return !this.IsVoiceVisible()
+@@ -311,7 +310,11 @@
+     {
+         this.StepsToRestore := 0
+         if DoubaoIme.FindStatusBar()
++        {
++            ; Status bar already visible means Doubao is active; still restore one step at end.
++            this.StepsToRestore := 1
+             return true
++        }
+ 
+         maxSteps := AppConfig.Get("MaxSwitchSteps")
+         Loop maxSteps
