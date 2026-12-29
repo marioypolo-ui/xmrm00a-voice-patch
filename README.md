@@ -4,7 +4,7 @@
 
 ## 直接下载（推荐）
 
-打开 [Releases](https://github.com/marioypolo-ui/xmrm00a-voice-patch/releases/latest)，下载 小米一代遥控器语音输入-拿来即用包.zip，解压后按下面步骤操作即可，**无需安装 Rust / MSVC / 任何编译工具**。
+打开 [Releases](https://github.com/marioypolo-ui/xmrm00a-voice-patch/releases/latest)，下载 xmrm00a-voice-kit.zip，解压后按下面步骤操作即可，**无需安装 Rust / MSVC / 任何编译工具**。
 
 把本页链接发给朋友或他们的 AI，即可自行获取并部署。
 
