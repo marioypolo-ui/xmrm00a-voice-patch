@@ -29,12 +29,13 @@
 - **语音桥用本包修正版脚本与便携 AutoHotkey v2.0.19**：`语音桥/` 目录需解压到固定路径（不要放临时目录），预置配置为 `F9 / hold / CorrectionDelay=2500 / SwitchSettleDelay=600`，可通过 `启动语音桥.cmd` 拉起、`设置开机自启.cmd` 配自启。
 - **豆包输入法**：全局唤起语音开启、临时模式、状态栏开启、麦克风自动检测；打字仍用原输入法，不切换默认输入法。
 - **10RemoteHub 目标配置**：`mic_source=remote`、`preset=doubao`、`trigger_keys=["f9"]`、`trigger_mode=hold`、`record_mode=hold`、`gain_db=0.0`、`settings.show_voice_hud=false`。可通过官方 CLI `config export-backup` / `config import-backup --replace` 精确写入，无需在界面里逐项点选。
+- **开机自启与静默托盘**：使用 App 原生开关（「登录后自动启动」），等价于写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\10RemoteHub`，值为 `"C:\Program Files\10RemoteHub\10RemoteHub.exe" --start-hidden`（路径按实际安装目录）。`--start-hidden` 是 10RemoteHub 内置参数，登录后直接驻留托盘、不弹主窗口；需要界面时点托盘图标。
 - **安全边界**：不替换系统驱动、不关闭实时防护、不读取或代用系统保存的账号凭据；360 等主动防御若拦截，仅把安装目录加入信任即可。
 - **唯一需要真人配合的动作**：官方软件安装确认、切换直连时的一次管理员授权、以及手持遥控器按实体键学键。遥控器休眠时先按一下语音键唤醒；只点照片不按实体键不会产生新按键。
 
 ### AI 自检标准
 
-`10remotehub-cli status --json` 显示 `ble_direct`、`voice.state=ready`、`keys.state=ready`；`%LOCALAPPDATA%\RemoteHub\logs\voice.log` 最近录音 `decode_drops=0`、`clipped=0`；语音桥 `AutoHotkey64.exe` 进程在运行且 `config.ini` 为 `TriggerKey=F9 / Mode=hold`。
+`10remotehub-cli status --json` 显示 `ble_direct`、`voice.state=ready`、`keys.state=ready`；`%LOCALAPPDATA%\RemoteHub\logs\voice.log` 最近录音 `decode_drops=0`、`clipped=0`；语音桥 `AutoHotkey64.exe` 进程在运行且 `config.ini` 为 `TriggerKey=F9 / Mode=hold`；Run 项 `10RemoteHub` 含 `--start-hidden` 且启动后无可见主窗口。
 
 ---
 
@@ -62,6 +63,8 @@
 
 **启动语音桥**：把本包里的 `语音桥\` 文件夹解压到一个固定目录（例如 `D:\DoubaoVoiceBridge\`，不要放临时目录）。双击 `语音桥\启动语音桥.cmd`：首次会自动写入预设配置（F9 / 按住说话 / 校正等待 2.5 秒）并启动。可选双击 `语音桥\设置开机自启.cmd`，以后开机自动运行。
 
+**开机自启与托盘**：在 App「通用设置」中开启「登录后自动启动」（或按原生格式写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\10RemoteHub`，值为 `"C:\Program Files\10RemoteHub\10RemoteHub.exe" --start-hidden`）。此后每次登录 Windows 自动在托盘后台运行、不弹主窗口，需要界面时右键托盘图标选「打开 10RemoteHub」。
+
 **验证**：在任意文本框（微信、WorkBuddy、记事本均可）按住遥控器语音键说话、松开，等约 3 秒：应弹出豆包语音浮层、文字保留在输入框，之后输入法自动回到原来的打字输入法。
 
 </details>
@@ -72,6 +75,7 @@
 
 | 现象 | 真相 |
 |---|---|
+| 重启后看不到 10RemoteHub 主窗口 | 正常。`--start-hidden` 使其静默驻留托盘并后台运行，遥控器功能不受影响；右键托盘图标可打开界面 |
 | 系统「声音输入」列表里找不到遥控器 | 正常。一代走 BLE HID 私有 mSBC，不是标准 HFP/USB Audio 麦克风，音频由 10RemoteHub 解码后经 VB-CABLE 虚拟麦克风送出 |
 | 「用遥控器麦克风」灰掉 | 遥控器未接入，或走的不是 `0A12:0001` 直连；连上后即可选 |
 | 学键没反应 | 遥控器休眠，先按语音键唤醒，再按住实体键约 1 秒 |
